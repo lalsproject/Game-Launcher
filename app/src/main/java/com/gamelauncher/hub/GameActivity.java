@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,12 +21,15 @@ import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -45,8 +49,12 @@ public class GameActivity extends Activity {
     private FrameLayout root;
     private WebView web;
     private View splash;
+    private View errorView;
     private long lastBack;
     private boolean splashHidden;
+    private boolean errorShown;
+    private String gameId;
+    private String gameTitle;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,6 +67,8 @@ public class GameActivity extends Activity {
             finish();
             return;
         }
+        gameId = id;
+        gameTitle = title != null ? title : id;
 
         if ("portrait".equals(ori)) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
@@ -160,6 +170,25 @@ public class GameActivity extends Activity {
                 }, 1500);
             }
 
+            @TargetApi(23)
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    Log.e(TAG, "Gagal memuat halaman utama " + request.getUrl()
+                            + " : " + error.getErrorCode() + " " + error.getDescription());
+                    showLoadError(String.valueOf(error.getDescription()));
+                }
+            }
+
+            @TargetApi(23)
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                if (request.isForMainFrame() && errorResponse.getStatusCode() >= 400) {
+                    Log.e(TAG, "HTTP " + errorResponse.getStatusCode() + " saat memuat " + request.getUrl());
+                    showLoadError("HTTP " + errorResponse.getStatusCode());
+                }
+            }
+
             @TargetApi(26)
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -209,6 +238,110 @@ public class GameActivity extends Activity {
         root.removeView(splash);
     }
 
+    /** Menampilkan layar error yang jelas (bukan cuma layar hitam/blank) saat halaman utama
+     *  game gagal dimuat, lengkap dengan tombol untuk mencoba lagi atau kembali ke menu. */
+    private void showLoadError(String detail) {
+        if (errorShown) return;
+        errorShown = true;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing()) return;
+                hideSplash();
+                if (errorView != null) return;
+                errorView = buildErrorView(detail);
+                root.addView(errorView, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+        });
+    }
+
+    private View buildErrorView(String detail) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(0xFF12141C);
+        box.setPadding(dp(32), dp(32), dp(32), dp(32));
+
+        TextView icon = new TextView(this);
+        icon.setText("\u26A0");
+        icon.setTextColor(0xFFF6B93B);
+        icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44);
+        icon.setGravity(Gravity.CENTER);
+        box.addView(icon);
+
+        TextView title = new TextView(this);
+        title.setText("Game ini gagal dimuat");
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(12), 0, dp(6));
+        box.addView(title);
+
+        TextView msg = new TextView(this);
+        msg.setText(gameTitle + " (" + gameId + ") tidak bisa dibuka"
+                + (detail != null && !detail.isEmpty() ? ":\n" + detail : ".")
+                + "\n\nCoba muat ulang, atau kembali ke menu dan beri tahu detail ini supaya bisa diperbaiki.");
+        msg.setTextColor(0xFFB8BECF);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        msg.setGravity(Gravity.CENTER);
+        msg.setPadding(0, 0, 0, dp(20));
+        box.addView(msg);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+
+        Button retry = pillButton("Muat ulang", 0xFF3D5AFE);
+        retry.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                errorShown = false;
+                splashHidden = false;
+                root.removeView(errorView);
+                errorView = null;
+                root.addView(splash = buildSplash(gameTitle), new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                web.reload();
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, 0, dp(10), 0);
+        row.addView(retry, rlp);
+
+        Button back = pillButton("Kembali ke menu", 0xFF2A2F42);
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
+        row.addView(back);
+
+        box.addView(row);
+        return box;
+    }
+
+    private Button pillButton(String text, int bg) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(bg);
+        d.setCornerRadius(dp(24));
+        b.setBackground(d);
+        b.setPadding(dp(22), dp(10), dp(22), dp(10));
+        return b;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
     private String readRaw(int resId) {
         try (InputStream in = getResources().openRawResource(resId)) {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -235,6 +368,11 @@ public class GameActivity extends Activity {
                         hideSplash();
                     }
                 });
+            } else if ("jsError".equals(name)) {
+                // Dicatat ke Logcat (tag GameConsole) supaya bisa dilacak game mana yang
+                // melempar error JS saat dimuat. Tidak otomatis menampilkan layar error di sini
+                // karena satu error yang tertangkap di tempat lain belum tentu fatal.
+                Log.e("GameConsole", "[" + gameId + "] JS error: " + json);
             }
             // Event lain (level, skor, iklan interstitial) sengaja diabaikan.
         }
@@ -265,6 +403,10 @@ public class GameActivity extends Activity {
         if (web != null) {
             web.onResume();
             web.resumeTimers();
+            // Beberapa game (export Construct "cordova") menunggu event DOM "resume", bukan
+            // Page Visibility API, untuk tahu kapan harus lanjut (lihat bridge.js).
+            web.evaluateJavascript(
+                    "document.dispatchEvent(new Event('resume'));", null);
         }
         hideSystemUi();
     }
@@ -272,6 +414,8 @@ public class GameActivity extends Activity {
     @Override
     protected void onPause() {
         if (web != null) {
+            web.evaluateJavascript(
+                    "document.dispatchEvent(new Event('pause'));", null);
             web.onPause();
             web.pauseTimers();
         }

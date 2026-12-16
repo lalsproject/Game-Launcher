@@ -36,6 +36,14 @@ ICON_ORDER = [
     ("icons/icon-256.png", "cover"), ("icons/icon-512.png", "cover"), ("icons/icon-128.png", "cover"),
     ("icons/icon.png", "cover"), ("icons/icon.jpg", "cover"), ("icon.png", "cover"), ("icon.jpg", "cover"),
     ("icons/icon-64.png", "cover"),
+    # Pola lain yang dipakai banyak game di paket ini (Construct 2/3 "loading-logo",
+    # atau game non-Construct dengan "cover"/"favicon" sendiri). "contain" dipakai untuk
+    # loading-logo karena biasanya bukan gambar persegi dan akan terpotong jelek bila di-"cover".
+    ("icons/loading-logo.png", "contain"), ("icons/loading-logo.jpg", "contain"),
+    ("icons/loading-logo.webp", "contain"),
+    ("img/cover.png", "cover"), ("img/cover.jpg", "cover"), ("img/cover.webp", "cover"),
+    ("images/cover.png", "cover"), ("images/cover.jpg", "cover"), ("images/cover.webp", "cover"),
+    ("images/favicon.png", "cover"),
 ]
 FUZZY = re.compile(r"(^|[-_ .])(icon|logo|cover|thumb|thumbnail|preview)([-_ .0-9]|$)", re.I)
 # gambar yang jelas bukan ikon game (tombol suara, latar, logo bawaan engine)
@@ -77,6 +85,13 @@ def find_thumb(gdir: Path):
         p = gdir / rel
         if p.is_file():
             return p, mode
+    # Sebagian kecil game menamai ikonnya "gi_<nama_folder>.<ext>" di root game (mis.
+    # "chess/gi_chess.webp"). Karena nama filenya memuat id game, hampir pasti unik per game
+    # (bukan placeholder bersama), jadi aman dicoba juga.
+    for ext in ("webp", "png", "jpg"):
+        p = gdir / f"gi_{gdir.name}.{ext}"
+        if p.is_file():
+            return p, "cover"
     # Pencarian samar (nama file mengandung "icon"/"logo") sengaja dimatikan: hasilnya sering
     # berupa latar, tombol suara, atau logo studio. Pakai "thumb" di overrides.json bila perlu.
     return None

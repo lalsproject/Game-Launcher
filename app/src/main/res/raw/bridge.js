@@ -50,6 +50,54 @@
     window.Android = api;
   }
 
+  // ---- Shim cordova minimal -------------------------------------------
+  // Banyak game di-export dari Construct 2/3 dengan target "cordova" dan secara
+  // opsional memanggil window.cordova.* / plugin cordova. Tanpa SDK cordova yang
+  // sesungguhnya, pemanggilan itu bisa melempar ReferenceError/TypeError dan
+  // menghentikan game. Sediakan objek tiruan yang aman (no-op / selalu berhasil)
+  // supaya kode semacam itu tidak membuat game berhenti total.
+  if (!window.cordova) {
+    var alwaysGranted = function (perm, success) { if (success) success({ hasPermission: true }); };
+    window.cordova = {
+      platformId: 'android',
+      exec: function (success) { if (typeof success === 'function') { try { success(); } catch (e) {} } },
+      plugins: {
+        permissions: {
+          checkPermission: alwaysGranted,
+          requestPermission: alwaysGranted,
+          hasPermission: alwaysGranted,
+          requestPermissions: function (perms, success) { if (success) success({ hasPermission: true }); }
+        }
+      },
+      InAppBrowser: {
+        open: function (url) { try { window.open(url, '_blank'); } catch (e) {} return { addEventListener: function () {}, close: function () {} }; }
+      }
+    };
+  }
+  if (typeof window.StatusBar === 'undefined') {
+    window.StatusBar = { hide: function () {}, show: function () {}, overlaysWebView: function () {}, styleDefault: function () {}, styleLightContent: function () {} };
+  }
+  if (typeof window.AndroidFullScreen === 'undefined') {
+    window.AndroidFullScreen = { immersiveMode: function (ok, fail) { if (ok) ok(); }, showSystemUI: function () {}, isImmersiveModeSupported: function (ok) { if (ok) ok(); } };
+  }
+
+  // ---- Lapor error JS yang tidak tertangani ke native (muncul di Logcat tag
+  // GameConsole dan dipakai GameActivity untuk menampilkan layar error bila
+  // game gagal total saat baru dimuat) --------------------------------------
+  window.addEventListener('error', function (e) {
+    try {
+      var msg = e && e.message ? e.message : String(e);
+      var src = e && e.filename ? e.filename + ':' + e.lineno + ':' + e.colno : '';
+      post('jsError', [msg, src]);
+    } catch (_) {}
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    try {
+      var reason = e && e.reason ? (e.reason.message || String(e.reason)) : 'unhandled rejection';
+      post('jsError', [reason, '']);
+    } catch (_) {}
+  });
+
   // Beberapa game (hasil Construct 2 / Cordova) menunggu event ini.
   window.addEventListener('load', function () {
     setTimeout(function () {

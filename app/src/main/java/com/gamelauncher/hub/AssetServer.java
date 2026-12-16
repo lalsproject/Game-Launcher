@@ -109,6 +109,19 @@ final class AssetServer {
             if ("text/html".equals(mime)) return html(assetPath);
             return file(assetPath, mime, req.getRequestHeaders());
         } catch (FileNotFoundException e) {
+            // Banyak game aslinya dibuat/diuji di Windows/mac (case-insensitive); nama file di
+            // <script>/<link>/<img> kadang beda huruf besar-kecil dari file aslinya. Aset Android
+            // bersifat case-sensitive, jadi coba sekali lagi dengan pencarian tanpa peduli huruf
+            // besar-kecil sebelum benar-benar menyerah (404).
+            String real = findCaseInsensitive(assetPath);
+            if (real != null) {
+                try {
+                    if ("text/html".equals(mime)) return html(real);
+                    return file(real, mime, req.getRequestHeaders());
+                } catch (IOException ignored) {
+                    // jatuh ke 404 di bawah
+                }
+            }
             return empty(404, "Not Found");
         } catch (IOException e) {
             return empty(500, "Internal Error");
@@ -192,6 +205,49 @@ final class AssetServer {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    // ---------------------------------------------------------------- Pencarian tanpa peduli huruf besar/kecil
+
+    private final Map<String, String[]> dirListCache = new HashMap<>();
+
+    /** Mencari assetPath (mis. "www/chess/TouchSheet.css") dengan nama folder/berkas yang mungkin
+     *  beda huruf besar-kecil, segmen demi segmen. Mengembalikan path asli yang benar-benar ada di
+     *  APK, atau null bila tetap tidak ditemukan. */
+    private synchronized String findCaseInsensitive(String assetPath) {
+        String[] parts = assetPath.split("/");
+        StringBuilder real = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            String want = parts[i];
+            String dir = real.toString();
+            String[] names = listCached(dir);
+            String match = null;
+            for (String n : names) {
+                if (n.equalsIgnoreCase(want)) {
+                    match = n;
+                    if (n.equals(want)) break; // exact case match diprioritaskan
+                }
+            }
+            if (match == null) return null;
+            if (real.length() > 0) real.append('/');
+            real.append(match);
+        }
+        String result = real.toString();
+        return result.equals(assetPath) ? null : result; // tidak ada gunanya mengulang path yang sama
+    }
+
+    private String[] listCached(String dir) {
+        String[] cached = dirListCache.get(dir);
+        if (cached != null) return cached;
+        String[] names;
+        try {
+            names = am.list(dir);
+            if (names == null) names = new String[0];
+        } catch (IOException e) {
+            names = new String[0];
+        }
+        dirListCache.put(dir, names);
+        return names;
     }
 
     // ---------------------------------------------------------------- Util

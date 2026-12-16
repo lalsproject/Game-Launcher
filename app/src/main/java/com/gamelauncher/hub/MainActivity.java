@@ -71,29 +71,65 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
+        // ---- Header: gradient lembut + judul + jumlah game -----------------
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable headerBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF1B1F33, BG});
+        header.setBackground(headerBg);
+        header.setPadding(dp(18), dp(22), dp(18), dp(14));
+
         TextView title = new TextView(this);
         title.setText("Game Launcher");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setPadding(dp(16), dp(16), dp(16), dp(4));
-        root.addView(title);
+        title.setLetterSpacing(0.01f);
+        header.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(all.size() + " game offline \u2022 tanpa internet");
+        subtitle.setTextColor(0xFF8A90A6);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        subtitle.setPadding(0, dp(2), 0, 0);
+        header.addView(subtitle);
+
+        // ---- Kolom pencarian dengan ikon kaca pembesar ----------------------
+        LinearLayout searchBar = new LinearLayout(this);
+        searchBar.setOrientation(LinearLayout.HORIZONTAL);
+        searchBar.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable sbg = new GradientDrawable();
+        sbg.setColor(0xFF1E2230);
+        sbg.setCornerRadius(dp(14));
+        sbg.setStroke(Math.max(1, Math.round(density)), 0xFF2E3348);
+        searchBar.setBackground(sbg);
+        searchBar.setPadding(dp(14), 0, dp(14), 0);
+
+        TextView searchIcon = new TextView(this);
+        searchIcon.setText("\uD83D\uDD0D");
+        searchIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        searchIcon.setAlpha(0.8f);
+        searchBar.addView(searchIcon, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final EditText search = new EditText(this);
-        search.setHint("Cari game (" + all.size() + ")");
+        search.setHint("Cari game\u2026");
         search.setHintTextColor(0xFF8A90A6);
         search.setTextColor(Color.WHITE);
         search.setSingleLine(true);
         search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        search.setPadding(dp(14), dp(10), dp(14), dp(10));
-        GradientDrawable sbg = new GradientDrawable();
-        sbg.setColor(0xFF1E2230);
-        sbg.setCornerRadius(dp(12));
-        search.setBackground(sbg);
+        search.setPadding(dp(10), dp(12), 0, dp(12));
+        search.setBackground(null);
+        searchBar.addView(search, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.setMargins(dp(12), dp(8), dp(12), dp(8));
-        root.addView(search, slp);
+        slp.setMargins(0, dp(14), 0, 0);
+        header.addView(searchBar, slp);
+
+        root.addView(header);
 
         GridView grid = new GridView(this);
         grid.setNumColumns(GridView.AUTO_FIT);
@@ -261,6 +297,8 @@ public class MainActivity extends Activity {
                         o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(14));
                     }
                 });
+                // Bayangan tipis supaya kartu terasa "terangkat", bukan datar menempel di latar.
+                iv.setElevation(dp(3));
                 cell.addView(iv);
 
                 tv = new TextView(MainActivity.this);
@@ -269,7 +307,7 @@ public class MainActivity extends Activity {
                 tv.setGravity(Gravity.CENTER_HORIZONTAL);
                 tv.setMaxLines(2);
                 tv.setEllipsize(TextUtils.TruncateAt.END);
-                tv.setPadding(0, dp(6), 0, 0);
+                tv.setPadding(0, dp(8), 0, 0);
                 cell.addView(tv, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 cell.setTag(new View[]{iv, tv});
