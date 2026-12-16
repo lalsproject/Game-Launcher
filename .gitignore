@@ -1,0 +1,10 @@
+.gradle/
+build/
+app/build/
+app/build_assets/
+local.properties
+*.jks
+*.keystore
+.idea/
+*.iml
+game_asset.zip

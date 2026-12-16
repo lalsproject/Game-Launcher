@@ -1,0 +1,77 @@
+plugins {
+    id 'com.android.application'
+}
+
+base {
+    archivesName = 'GameLauncher'
+}
+
+android {
+    namespace 'com.gamelauncher.hub'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.gamelauncher.hub"
+        minSdk 24            // Android 7.0 ke atas
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+        // Tidak ada kode native -> APK berjalan di armeabi-v7a (ARMv7) maupun arm64.
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv("KEYSTORE_FILE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+            enableV1Signing true
+            enableV2Signing true
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    sourceSets {
+        main {
+            // Hasil scripts/prepare_assets.py (folder www/, games.json, thumbs/)
+            assets.srcDirs = ['build_assets']
+        }
+    }
+
+    // Aset game jangan dikompres: pembacaan lebih cepat & mendukung HTTP Range (audio/video).
+    androidResources {
+        noCompress 'webm', 'mp3', 'ogg', 'm4a', 'wav', 'mp4',
+                'png', 'jpg', 'jpeg', 'webp', 'gif',
+                'wasm', 'woff', 'woff2', 'ttf', 'otf'
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+tasks.matching { it.name == 'preBuild' }.configureEach {
+    doFirst {
+        if (!file('build_assets/games.json').exists()) {
+            throw new GradleException(
+                "app/build_assets/games.json tidak ada. Jalankan dulu: " +
+                "python scripts/prepare_assets.py --src game_asset --out app/build_assets")
+        }
+    }
+}

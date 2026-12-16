@@ -1,0 +1,113 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+    inputs:
+      assets_url: http://bic-new.lalskomputer.my.id/gg/assets/game_asset.zip
+        description: 'Opsional: URL langsung ke game_asset.zip (dipakai jika folder game_asset/ tidak ada di repo)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write   # perlu untuk membuat GitHub Release saat push tag v*
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 8.5
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Pillow
+        run: pip install pillow
+
+      - name: Siapkan game_asset
+        env:
+          ASSETS_URL: ${{ github.event.inputs.assets_url }}
+        run: |
+          if [ -d game_asset ] && [ -n "$(ls -A game_asset 2>/dev/null)" ]; then
+            echo "Memakai folder game_asset/ dari repo"
+          elif [ -n "$ASSETS_URL" ]; then
+            echo "Mengunduh game_asset.zip"
+            curl -fL --retry 3 -o game_asset.zip "$ASSETS_URL"
+            mkdir -p game_asset
+            unzip -q game_asset.zip -d game_asset
+            rm game_asset.zip
+          else
+            echo "::error::Folder game_asset/ tidak ada. Commit folder game ke game_asset/ atau jalankan manual dengan input assets_url."
+            exit 1
+          fi
+
+      - name: Proses aset (salin game, katalog, thumbnail)
+        run: python scripts/prepare_assets.py --src game_asset --out app/build_assets
+
+      - name: Siapkan keystore penandatangan
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD_SECRET: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS_SECRET: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD_SECRET: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Memakai keystore dari GitHub Secrets"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+            STOREPASS="$KEYSTORE_PASSWORD_SECRET"; ALIAS="$KEY_ALIAS_SECRET"; KEYPASS="${KEY_PASSWORD_SECRET:-$KEYSTORE_PASSWORD_SECRET}"
+          else
+            echo "::warning::Secret KEYSTORE_BASE64 belum diisi. Membuat keystore sementara; APK antar-build tidak bisa saling menimpa (update) tanpa uninstall."
+            STOREPASS="android"; ALIAS="gamelauncher"; KEYPASS="android"
+            keytool -genkeypair -v -keystore "$KS" -storetype PKCS12 -storepass "$STOREPASS" \
+              -alias "$ALIAS" -keypass "$KEYPASS" -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Game Launcher, O=GameLauncher, C=ID"
+          fi
+          {
+            echo "KEYSTORE_FILE=$KS"
+            echo "KEYSTORE_PASSWORD=$STOREPASS"
+            echo "KEY_ALIAS=$ALIAS"
+            echo "KEY_PASSWORD=$KEYPASS"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APK release
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Ringkasan ukuran
+        run: ls -lh app/build/outputs/apk/release/*.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLauncher-apk
+          path: app/build/outputs/apk/release/*.apk
+          compression-level: 0
+          retention-days: 30
+
+      - name: Publish GitHub Release (hanya untuk tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/build/outputs/apk/release/*.apk
