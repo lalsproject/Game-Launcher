@@ -2,10 +2,17 @@ package com.gamelauncher.hub;
 
 import android.annotation.TargetApi;
 import android.app.Activity;
+import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,45 +24,65 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.Locale;
 
-/** Menjalankan satu game di WebView layar penuh. */
+/** Menjalankan satu game lokal atau URL web online di WebView layar penuh. */
 public class GameActivity extends Activity {
-    static final String EXTRA_ID = "id";
-    static final String EXTRA_TITLE = "title";
-    static final String EXTRA_ORIENTATION = "orientation";
+    public static final String EXTRA_ID = "id";
+    public static final String EXTRA_TITLE = "title";
+    public static final String EXTRA_ORIENTATION = "orientation";
+    public static final String EXTRA_URL = "url";
 
     private static final String TAG = "GameActivity";
+    private static final int BG_DARK = 0xFF0B0D14;
+    private static final int CARD_DARK = 0xFF191F30;
+    private static final int ACCENT_CYAN = 0xFF38BDF8;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private WebView web;
     private View splash;
+    private View errorOverlay;
+    private ProgressBar topProgress;
     private long lastBack;
     private boolean splashHidden;
+    private boolean usedSoftwareFallback;
+    private String remoteHost;
+    private String launchUrl;
+    private AssetServer assetServer;
+
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         String id = getIntent().getStringExtra(EXTRA_ID);
+        String url = getIntent().getStringExtra(EXTRA_URL);
         String title = getIntent().getStringExtra(EXTRA_TITLE);
         String ori = getIntent().getStringExtra(EXTRA_ORIENTATION);
-        if (id == null) {
+
+        if (id == null && (url == null || url.trim().isEmpty())) {
             finish();
             return;
         }
@@ -74,7 +101,7 @@ public class GameActivity extends Activity {
         }
 
         root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(BG_DARK);
         setContentView(root);
 
         try {
@@ -85,11 +112,38 @@ public class GameActivity extends Activity {
             finish();
             return;
         }
-        configureWebView(id);
+
+        if (url != null && !url.trim().isEmpty()) {
+            launchUrl = url.trim();
+            Uri parsed = Uri.parse(launchUrl);
+            remoteHost = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : null;
+        } else {
+            launchUrl = "https://" + AssetServer.hostFor(id) + "/" + id + "/index.html";
+            remoteHost = null;
+        }
+
+        assetServer = new AssetServer(getAssets(), readRaw(R.raw.bridge));
+        configureWebView(false);
+        registerNetworkMonitor();
+
         root.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        splash = buildSplash(title != null ? title : id);
+        topProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        topProgress.setMax(100);
+        topProgress.setIndeterminate(false);
+        topProgress.setProgressDrawable(createProgressDrawable());
+        int barHeight = Math.round(3 * getResources().getDisplayMetrics().density);
+        root.addView(topProgress, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, barHeight, Gravity.TOP));
+
+        errorOverlay = buildErrorOverlay();
+        errorOverlay.setVisibility(View.GONE);
+        root.addView(errorOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        String displayTitle = title != null ? title : (id != null ? id : launchUrl);
+        splash = buildSplash(displayTitle, remoteHost != null);
         root.addView(splash, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         ui.postDelayed(new Runnable() {
@@ -97,14 +151,25 @@ public class GameActivity extends Activity {
             public void run() {
                 hideSplash();
             }
-        }, 8000); // pengaman bila game tidak memanggil gameLoaded()
+        }, 8000);
 
-        web.loadUrl("https://" + AssetServer.hostFor(id) + "/" + id + "/index.html");
+        web.loadUrl(launchUrl);
     }
 
-    private void configureWebView(String gameId) {
+    private void configureWebView(boolean softwareLayer) {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true);
+        }
+
+        if (softwareLayer) {
+            web.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        }
+
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            } catch (Throwable ignored) {
+            }
         }
 
         WebSettings s = web.getSettings();
@@ -119,8 +184,21 @@ public class GameActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(false);
         s.setTextZoom(100);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setBlockNetworkLoads(false);
+        s.setBlockNetworkImage(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
 
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            cm.setAcceptThirdPartyCookies(web, true);
+        } catch (Throwable ignored) {
+        }
+
+        web.resumeTimers();
+        web.setNetworkAvailable(isNetworkOnline());
         web.setBackgroundColor(Color.BLACK);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setVerticalScrollBarEnabled(false);
@@ -136,41 +214,88 @@ public class GameActivity extends Activity {
 
         web.addJavascriptInterface(new JsBridge(), "AndroidNative");
 
-        final AssetServer server = new AssetServer(getAssets(), readRaw(R.raw.bridge));
-
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return server.handle(request);
+                // Request untuk host internal disajikan lokal; URL internet diteruskan ke WebView.
+                return assetServer.handle(request);
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                // Tetap di dalam game; link keluar (iklan, "more games", dll.) diabaikan.
-                return !AssetServer.isOurHost(request.getUrl().getHost());
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme();
+                if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                    return true;
+                }
+                String host = uri.getHost();
+                if (remoteHost != null) {
+                    if (host == null) return true;
+                    String lower = host.toLowerCase(Locale.ROOT);
+                    return !(lower.equals(remoteHost) || lower.endsWith("." + remoteHost));
+                }
+                // Untuk game lokal, cegah redirect iklan keluar sambil tetap izinkan fetch/WebSocket.
+                return !AssetServer.isOurHost(host);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                if (topProgress != null) {
+                    topProgress.setVisibility(View.GONE);
+                }
                 ui.postDelayed(new Runnable() {
                     @Override
                     public void run() {
                         hideSplash();
                     }
-                }, 1500);
+                }, 900);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame() && remoteHost != null) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            hideSplash();
+                            if (errorOverlay != null) {
+                                errorOverlay.setVisibility(View.VISIBLE);
+                            }
+                        }
+                    });
+                }
             }
 
             @TargetApi(26)
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                Toast.makeText(GameActivity.this,
-                        "Game berhenti (memori habis). Coba buka lagi.", Toast.LENGTH_LONG).show();
-                finish();
+                Log.w(TAG, "WebView renderer gone, didCrash=" + (detail != null && detail.didCrash()));
+                destroyCurrentWebView();
+                if (!usedSoftwareFallback) {
+                    usedSoftwareFallback = true;
+                    recreateAndLoadWebView(true);
+                } else {
+                    hideSplash();
+                    if (errorOverlay != null) {
+                        errorOverlay.setVisibility(View.VISIBLE);
+                    }
+                }
                 return true;
             }
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (topProgress == null) return;
+                if (newProgress >= 100) {
+                    topProgress.setVisibility(View.GONE);
+                } else {
+                    topProgress.setVisibility(View.VISIBLE);
+                    topProgress.setProgress(newProgress);
+                }
+            }
+
             @Override
             public boolean onConsoleMessage(ConsoleMessage m) {
                 Log.d("GameConsole", m.message() + " (" + m.sourceId() + ":" + m.lineNumber() + ")");
@@ -179,28 +304,194 @@ public class GameActivity extends Activity {
         });
     }
 
-    private View buildSplash(String title) {
+    private void registerNetworkMonitor() {
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (connectivityManager == null) return;
+
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                updateWebNetwork(true);
+            }
+
+            @Override
+            public void onLost(Network network) {
+                updateWebNetwork(isNetworkOnline());
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                updateWebNetwork(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+            }
+        };
+
+        try {
+            NetworkRequest req = new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build();
+            connectivityManager.registerNetworkCallback(req, networkCallback);
+        } catch (Exception e) {
+            Log.w(TAG, "Gagal mendaftarkan monitor jaringan", e);
+        }
+    }
+
+    private void updateWebNetwork(final boolean online) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (web != null) {
+                    web.setNetworkAvailable(online);
+                }
+            }
+        });
+    }
+
+    private boolean isNetworkOnline() {
+        if (connectivityManager == null) return false;
+        Network active = connectivityManager.getActiveNetwork();
+        if (active == null) return false;
+        NetworkCapabilities caps = connectivityManager.getNetworkCapabilities(active);
+        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private View buildSplash(String title, boolean isRemote) {
         FrameLayout f = new FrameLayout(this);
-        f.setBackgroundColor(0xFF12141C);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF11182C, BG_DARK});
+        f.setBackground(bg);
         f.setClickable(true);
+
+        LinearLayout center = new LinearLayout(this);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER_HORIZONTAL);
+        int pad = dp(24);
+        center.setPadding(pad, pad, pad, pad);
 
         TextView t = new TextView(this);
         t.setText(title);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        t.setTextColor(0xFFF8FAFC);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        tl.bottomMargin = 120;
-        f.addView(t, tl);
+        center.addView(t);
+
+        TextView sub = new TextView(this);
+        sub.setText(isRemote ? "Menghubungkan ke server game…" : "Menyiapkan arena game…");
+        sub.setTextColor(0xFF94A3B8);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, dp(8), 0, dp(20));
+        center.addView(sub);
 
         ProgressBar pb = new ProgressBar(this);
         pb.setIndeterminate(true);
-        f.addView(pb, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL));
+        center.addView(pb);
+
+        f.addView(center, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         return f;
+    }
+
+    private View buildErrorOverlay() {
+        FrameLayout container = new FrameLayout(this);
+        container.setBackgroundColor(BG_DARK);
+        container.setClickable(true);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        int pad = dp(24);
+        card.setPadding(pad, pad, pad, pad);
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(CARD_DARK);
+        cardBg.setCornerRadius(dp(20));
+        cardBg.setStroke(dp(1), 0xFF28314A);
+        card.setBackground(cardBg);
+
+        TextView heading = new TextView(this);
+        heading.setText(R.string.offline_error_title);
+        heading.setTextColor(0xFFF8FAFC);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        heading.setGravity(Gravity.CENTER);
+        card.addView(heading);
+
+        TextView desc = new TextView(this);
+        desc.setText(R.string.offline_error_desc);
+        desc.setTextColor(0xFF94A3B8);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        desc.setGravity(Gravity.CENTER);
+        desc.setPadding(0, dp(10), 0, dp(20));
+        card.addView(desc);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER);
+
+        Button retryBtn = new Button(this);
+        retryBtn.setText(R.string.retry);
+        retryBtn.setTextColor(0xFF041724);
+        GradientDrawable retryBg = new GradientDrawable();
+        retryBg.setColor(ACCENT_CYAN);
+        retryBg.setCornerRadius(dp(12));
+        retryBtn.setBackground(retryBg);
+        retryBtn.setMinHeight(dp(48));
+        retryBtn.setPadding(dp(20), 0, dp(20), 0);
+        retryBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                errorOverlay.setVisibility(View.GONE);
+                if (launchUrl != null) {
+                    if (web != null) {
+                        web.loadUrl(launchUrl);
+                    } else {
+                        recreateAndLoadWebView(usedSoftwareFallback);
+                    }
+                }
+            }
+        });
+        actions.addView(retryBtn);
+
+        View spacer = new View(this);
+        actions.addView(spacer, new LinearLayout.LayoutParams(dp(12), dp(1)));
+
+        Button closeBtn = new Button(this);
+        closeBtn.setText(R.string.close);
+        closeBtn.setTextColor(0xFFF8FAFC);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBg.setColor(0xFF232A3E);
+        closeBg.setCornerRadius(dp(12));
+        closeBtn.setBackground(closeBg);
+        closeBtn.setMinHeight(dp(48));
+        closeBtn.setPadding(dp(20), 0, dp(20), 0);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
+        actions.addView(closeBtn);
+
+        card.addView(actions);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        lp.leftMargin = dp(24);
+        lp.rightMargin = dp(24);
+        container.addView(card, lp);
+        return container;
+    }
+
+    private GradientDrawable createProgressDrawable() {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(ACCENT_CYAN);
+        return d;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void hideSplash() {
@@ -236,7 +527,6 @@ public class GameActivity extends Activity {
                     }
                 });
             }
-            // Event lain (level, skor, iklan interstitial) sengaja diabaikan.
         }
     }
 
@@ -265,6 +555,7 @@ public class GameActivity extends Activity {
         if (web != null) {
             web.onResume();
             web.resumeTimers();
+            web.setNetworkAvailable(isNetworkOnline());
         }
         hideSystemUi();
     }
@@ -290,16 +581,48 @@ public class GameActivity extends Activity {
         }
     }
 
+    private void recreateAndLoadWebView(boolean softwareLayer) {
+        try {
+            web = new WebView(this);
+        } catch (Exception e) {
+            Toast.makeText(this, "WebView tidak tersedia.", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        configureWebView(softwareLayer);
+        root.addView(web, 0, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (launchUrl != null) {
+            web.loadUrl(launchUrl);
+        }
+    }
+
+    private void destroyCurrentWebView() {
+        if (web != null) {
+            root.removeView(web);
+            try {
+                web.stopLoading();
+                web.clearHistory();
+                web.loadUrl("about:blank");
+                web.removeJavascriptInterface("AndroidNative");
+                web.destroy();
+            } catch (Throwable ignored) {
+            }
+            web = null;
+        }
+    }
+
     @Override
     protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
-        if (web != null) {
-            root.removeView(web);
-            web.stopLoading();
-            web.removeJavascriptInterface("AndroidNative");
-            web.destroy();
-            web = null;
+        if (connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {
+            }
+            networkCallback = null;
         }
+        destroyCurrentWebView();
         super.onDestroy();
     }
 }

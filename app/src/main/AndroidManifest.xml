@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="false"
@@ -9,7 +10,8 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
-        android:theme="@style/AppTheme">
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"
@@ -21,11 +23,9 @@
             </intent-filter>
         </activity>
 
-        <!-- Game berjalan di proses terpisah agar memori WebView lepas saat keluar game -->
         <activity
             android:name=".GameActivity"
             android:exported="false"
-            android:process=":game"
             android:theme="@style/GameTheme"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
