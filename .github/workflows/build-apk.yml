@@ -2,12 +2,11 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
-    paths-ignore: ['**.md']
   workflow_dispatch:
     inputs:
-      assets_url: http://bic-new.lalskomputer.my.id/gg/assets/game_asset.zip
+      assets_url:
         description: 'Opsional: URL langsung ke game_asset.zip (dipakai jika folder game_asset/ tidak ada di repo)'
         required: false
         default: ''
