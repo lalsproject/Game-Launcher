@@ -1,3 +1,28 @@
 <resources>
     <string name="app_name">Game Launcher</string>
+    <string name="search_games_hint">Cari di %1$d game…</string>
+    <string name="status_online">Online</string>
+    <string name="status_offline">Offline</string>
+    <string name="open_web_game">Buka URL Web</string>
+    <string name="web_game_dialog_title">Mainkan Game Online</string>
+    <string name="web_game_url_hint">https://contoh-game.com</string>
+    <string name="web_game_url_label">URL Game HTML5</string>
+    <string name="launch_url">Buka Game</string>
+    <string name="cancel">Batal</string>
+    <string name="featured_label">Rekomendasi</string>
+    <string name="continue_playing">Lanjutkan Bermain</string>
+    <string name="play_now">Mainkan</string>
+    <string name="recent_games">Terakhir Dimainkan</string>
+    <string name="all_games">Semua Game</string>
+    <string name="empty_games_title">Game tidak ditemukan</string>
+    <string name="empty_games_subtitle">Coba kata kunci lain atau ubah filter kategori.</string>
+    <string name="filter_all">Semua</string>
+    <string name="filter_favorites">Favorit</string>
+    <string name="filter_portrait">Portrait</string>
+    <string name="filter_landscape">Landscape</string>
+    <string name="filter_multiplayer">Multiplayer</string>
+    <string name="offline_error_title">Koneksi Internet Terputus</string>
+    <string name="offline_error_desc">Halaman game online ini membutuhkan koneksi internet aktif.</string>
+    <string name="retry">Coba Lagi</string>
+    <string name="close">Tutup</string>
 </resources>

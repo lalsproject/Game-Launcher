@@ -1,30 +1,37 @@
 plugins {
     id 'com.android.application'
-}
-
-base {
-    archivesName = 'GameLauncher'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 android {
     namespace 'com.gamelauncher.hub'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId "com.gamelauncher.hub"
         minSdk 24            // Android 7.0 ke atas
-        targetSdk 34
+        targetSdk 36
         versionCode 1
         versionName "1.0"
         // Tidak ada kode native -> APK berjalan di armeabi-v7a (ARMv7) maupun arm64.
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose true
     }
 
     signingConfigs {
+        debugConfig {
+            storeFile file("${rootDir}/debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
         release {
             def ks = System.getenv("KEYSTORE_FILE")
             if (ks) {
@@ -39,6 +46,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debugConfig
+        }
         release {
             minifyEnabled false
             shrinkResources false
@@ -66,12 +76,91 @@ android {
     }
 }
 
+dependencies {
+    implementation 'androidx.core:core-ktx:1.18.0'
+    def composeBom = platform('androidx.compose:compose-bom:2024.09.00')
+    implementation composeBom
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.material:material-icons-extended'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+}
+
 tasks.matching { it.name == 'preBuild' }.configureEach {
     doFirst {
-        if (!file('build_assets/games.json').exists()) {
-            throw new GradleException(
-                "app/build_assets/games.json tidak ada. Jalankan dulu: " +
-                "python scripts/prepare_assets.py --src game_asset --out app/build_assets")
+        def gamesFile = file('build_assets/games.json')
+        def wwwDir = file('build_assets/www')
+        if (!gamesFile.exists() || (gamesFile.length() < 50 && wwwDir.isDirectory() && wwwDir.listFiles()?.length > 0)) {
+            gamesFile.parentFile.mkdirs()
+            def games = []
+            def overrides = [:]
+            def ovFile = rootProject.file('launcher/overrides.json')
+            if (ovFile.isFile()) {
+                overrides = new groovy.json.JsonSlurper().parse(ovFile, 'UTF-8')
+            }
+            def small = ['and', 'of', 'the', 'to', 'in', 'on'] as Set
+            def iconOrder = ['icons/icon-256.png', 'icons/icon-512.png', 'icons/icon-128.png',
+                             'icons/icon.png', 'icons/icon.jpg', 'icon.png', 'icon.jpg', 'icons/icon-64.png']
+            if (wwwDir.isDirectory()) {
+                def dirs = wwwDir.listFiles().findAll { it.isDirectory() && new File(it, 'index.html').isFile() }
+                def digests = [:]
+                def md = java.security.MessageDigest.getInstance('MD5')
+                dirs.each { g ->
+                    def rel = iconOrder.find { new File(g, it).isFile() }
+                    if (rel) {
+                        def hex = md.digest(new File(g, rel).bytes).encodeHex().toString()
+                        digests[hex] = (digests[hex] ?: 0) + 1
+                    }
+                }
+                dirs.each { g ->
+                    def ovr = overrides[g.name] ?: [:]
+                    if (!ovr['hidden']) {
+                        def thumb = null
+                        if (ovr['thumb'] && new File(g, ovr['thumb'].toString()).isFile()) {
+                            thumb = "www/${g.name}/${ovr['thumb']}"
+                        } else {
+                            def rel = iconOrder.find { new File(g, it).isFile() }
+                            if (rel) {
+                                def hex = md.digest(new File(g, rel).bytes).encodeHex().toString()
+                                if (digests[hex] == 1) {
+                                    thumb = "www/${g.name}/${rel}"
+                                }
+                            }
+                        }
+                        def ori = ovr['orientation']
+                        if (!ori) {
+                            ori = 'any'
+                            def mf = new File(g, 'appmanifest.json')
+                            if (mf.isFile()) {
+                                try {
+                                    def rawOri = (new groovy.json.JsonSlurper().parse(mf, 'UTF-8')['orientation'] ?: '').toString().toLowerCase()
+                                    if (rawOri.startsWith('portrait')) ori = 'portrait'
+                                    else if (rawOri.startsWith('landscape')) ori = 'landscape'
+                                } catch (Exception ignored) {}
+                            }
+                        }
+                        def title = ovr['title']
+                        if (!title) {
+                            def words = g.name.replaceAll(/[_\\-]+/, ' ').trim().split(/\s+/)
+                            def out = []
+                            words.eachWithIndex { w, idx ->
+                                if (w ==~ /\d+/) out << w
+                                else if (idx > 0 && small.contains(w.toLowerCase())) out << w.toLowerCase()
+                                else if (w.length() > 0) out << w[0].toUpperCase() + w.substring(1)
+                            }
+                            title = out.join(' ')
+                        }
+                        games << [id: g.name, title: title, thumb: thumb, orientation: ori]
+                    }
+                }
+                games.sort { a, b -> a.title.toLowerCase() <=> b.title.toLowerCase() }
+            }
+            gamesFile.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([games: games])) + '\n', 'UTF-8')
         }
     }
 }
